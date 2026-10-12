@@ -61,11 +61,12 @@ export function buildKeyMap(categories, rejections) {
 // One batch in flight at a time, the next waiting behind it: two batches for one
 // PDF are safe on the server, but a later batch overtaking an earlier one would
 // let a stale verdict land last. The chain is no longer the only thing standing
-// between the file and that outcome — every filing carries the page's session and
-// its own revision, and the server leaves out one it has already bettered for
-// that item — because the chain cannot cover the one write that does not wait for it,
-// the beacon `flushOnHide` sends. What the chain still buys is the answer: one
-// request outstanding means one batch's failure to revert and report at a time.
+// between the file and that outcome — every filing carries the load's generation
+// and the item's own revision, and the server leaves out one it has already
+// bettered for that item — because the chain cannot cover the one write that does
+// not wait for it, the beacon `flushOnHide` sends. What the chain still buys is
+// the answer: one request outstanding means one batch's outcome to revert and
+// report at a time.
 export function createQueue({
   send,
   sendOnHide,
@@ -101,14 +102,26 @@ export function createQueue({
     try {
       const result = await send({ filings: batch.map((entry) => entry.filing) });
       const failed = Array.isArray(result.failed) ? result.failed : [];
-      if (failed.length) {
-        // Per PDF: the server reports one outcome per correction file, so only the
-        // items whose book did not land come back to the wall.
-        const stems = new Set(failed.map((entry) => entry.source_pdf));
-        revert(
-          batch.filter((entry) => stems.has(entry.source_pdf)),
-          failed.map((entry) => `${entry.source_pdf}: ${entry.error}`).join("; "),
-        );
+      // Named per item, not per book: these are writes the server left out because
+      // a newer one for that item had already landed. Within this page that newer
+      // one is ours and the revert below is a no-op, which is the honest outcome —
+      // the wall is already showing it. Across a reload it is the next page's
+      // verdict, and ours was never written, so the item has to come back rather
+      // than sit on the wall as a verdict no file holds.
+      const superseded = new Set(Array.isArray(result.superseded) ? result.superseded : []);
+      const lost = batch.filter(
+        (entry) =>
+          superseded.has(entry.item_id) ||
+          failed.some((outcome) => outcome.source_pdf === entry.source_pdf),
+      );
+      if (lost.length) {
+        const reasons = failed.map((entry) => `${entry.source_pdf}: ${entry.error}`);
+        if (superseded.size) {
+          reasons.push(
+            `${superseded.size} item(s) were filed from another page load; reload to see what is on disk`,
+          );
+        }
+        revert(lost, reasons.join("; "));
       } else {
         onSettled();
       }
@@ -146,9 +159,12 @@ export function createQueue({
   // place to hold a promise — so this write is the one that can overtake a batch
   // still in flight, and an item re-filed since that batch went out would then be
   // decided by whichever request the server handled second. What keeps the newer
-  // verdict is the revision each filing carries: the server applies a filing for
-  // an item only when it is newer than the one it last wrote for that item in this
-  // session, so order is settled by the numbers and not by arrival.
+  // verdict is the stamp each filing carries: the server applies a filing for an
+  // item only when its (generation, revision) is newer than the one it last wrote
+  // for that item, so order is settled by the numbers and not by arrival. This is
+  // also the one path with no answer to read, so a filing of ours the next page
+  // load has already bettered is left where it is — the page is going away, and
+  // the file holds the newer verdict either way.
   //
   // A batch already in flight is still not resent: the server has it, and sending
   // it twice would file the same verdicts again rather than rescue anything.

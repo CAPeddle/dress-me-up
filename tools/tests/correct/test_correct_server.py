@@ -1085,11 +1085,11 @@ def test_an_older_revision_does_not_replace_a_verdict_already_written(running, c
     That is exactly the shape a beacon overtaking an in-flight batch produces, and
     the newer verdict is the one the person last chose.
     """
-    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 2}]})
     assert status == 200, payload
 
-    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
 
     # Not an error: the verdict the person chose last is on disk, which is what
@@ -1101,9 +1101,9 @@ def test_an_older_revision_does_not_replace_a_verdict_already_written(running, c
 
 def test_a_newer_revision_still_replaces_the_verdict_before_it(running, corpus):
     """The ordinary case, which the gate must not get in the way of: re-filing works."""
-    running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
-    running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 2}]})
 
     assert filed_categories(corpus, "scan-a") == ["shoes"]
@@ -1111,10 +1111,10 @@ def test_a_newer_revision_still_replaces_the_verdict_before_it(running, corpus):
 
 def test_an_older_revision_is_dropped_without_taking_the_batch_with_it(running, corpus):
     """One stale record in a batch is not a bad batch: the rest is still a judgement."""
-    running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 4}]})
 
-    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 3},
         {"item_id": "scan-a-p000-i001", "category": "top", "revision": 1},
     ]})
@@ -1133,11 +1133,11 @@ def test_a_withdrawal_is_not_undone_by_the_filing_it_overtook(running, corpus):
     Undo flushes at once, but the batch it withdraws can still be in flight, so the
     withdrawal is the one that leaves by beacon and arrives first.
     """
-    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "unfile": True, "revision": 2}]})
     assert status == 200, payload
 
-    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
 
     assert status == 200, payload
@@ -1146,30 +1146,12 @@ def test_a_withdrawal_is_not_undone_by_the_filing_it_overtook(running, corpus):
 
 def test_an_undo_after_a_filing_still_withdraws_it(running, corpus):
     """And the ordinary order of those two, which must keep working."""
-    running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
-    running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "unfile": True, "revision": 2}]})
 
     assert read_corrections(corpus.corrections_file("scan-a")) == {}
-
-
-def test_a_filing_from_another_session_is_written_whatever_its_revision(running, corpus):
-    """The regression this design could introduce, pinned: a reload must still file.
-
-    The client's counter restarts at 1 on every page load, so a comparison that did
-    not account for the session would read every filing of the next sitting as older
-    than the last one of this sitting and silently drop it — a far worse failure than
-    the race it is there to settle.
-    """
-    running.post_json("/api/corrections", {"session": SESSION, "filings": [
-        {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 9}]})
-
-    status, _, payload = running.post_json("/api/corrections", {"session": "page-after-reload", "filings": [
-        {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
-
-    assert status == 200, payload
-    assert filed_categories(corpus, "scan-a") == ["hat"]
 
 
 def test_a_batch_naming_no_session_is_held_to_no_order(running, corpus):
@@ -1178,7 +1160,7 @@ def test_a_batch_naming_no_session_is_held_to_no_order(running, corpus):
     Nothing orders its writes, so ordering them by a number it never sent would
     drop filings for no reason anybody could see.
     """
-    running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 9}]})
 
     status, _, payload = running.post_json("/api/corrections", {"filings": [
@@ -1197,13 +1179,13 @@ def test_a_revision_that_failed_to_land_does_not_hold_back_an_older_one(running,
     """
     # The realistic failure: a hand edit that broke the JSON mid-sitting.
     corpus.corrections_file("scan-a").write_text("{ not json", encoding="utf-8")
-    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 2}]})
     assert status == 500
     assert [entry["source_pdf"] for entry in payload["failed"]] == ["scan-a"]
 
     corpus.corrections_file("scan-a").unlink()
-    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "filings": [
+    status, _, payload = running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
         {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
 
     assert status == 200, payload
@@ -1211,17 +1193,17 @@ def test_a_revision_that_failed_to_land_does_not_hold_back_an_older_one(running,
 
 
 @pytest.mark.parametrize("payload, reason", [
-    ({"session": "", "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
+    ({"session": "", "generation": 1, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
      "an empty session names no page"),
-    ({"session": 7, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
+    ({"session": 7, "generation": 1, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
      "a session is a name, not a number"),
-    ({"session": SESSION, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat"}]},
+    ({"session": SESSION, "generation": 1, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat"}]},
      "a session with no revision cannot be ordered"),
-    ({"session": SESSION, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": "2"}]},
+    ({"session": SESSION, "generation": 1, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": "2"}]},
      "a revision is a count, not a string"),
-    ({"session": SESSION, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": True}]},
+    ({"session": SESSION, "generation": 1, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": True}]},
      "`true` is an int to Python and is not a revision"),
-    ({"session": SESSION, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": -1}]},
+    ({"session": SESSION, "generation": 1, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": -1}]},
      "a negative revision counts nothing"),
     ({"filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
      "a revision with no session is a stamp nothing can be compared to"),
@@ -1239,3 +1221,175 @@ def test_a_half_given_stamp_refuses_the_whole_batch(running, corpus, payload, re
     assert "error" in body
     assert headers["Content-Type"].startswith("application/json")
     assert not corpus.corrections_file("scan-a").exists()
+
+
+# ------------------------------------------------ ordering across page loads
+# The revisions above order one page's writes against each other. They cannot
+# order two page loads: the counter restarts at 1 every reload, so a beacon the
+# old page sent on its way out carries numbers the new page has not reached yet
+# and would win on arrival. What separates the two is a generation the server
+# hands out with the corpus — one per load, rising — and a filing is newer than
+# what is on disk only if its (generation, revision) is.
+
+
+def test_a_beacon_from_the_page_before_a_reload_does_not_overwrite_the_new_one(running, corpus):
+    """The hole the per-session comparison left: an old load's delayed write.
+
+    The person files an item, reloads, files it differently, and the first page's
+    `pagehide` beacon only now arrives — carrying a revision far above anything the
+    new page has counted to. Arrival order says it wins; the generation says it is
+    a page that has since gone away.
+    """
+    status, _, payload = running.post_json("/api/corrections", {
+        "session": "page-after-reload", "generation": 2, "filings": [
+            {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 1}]})
+    assert status == 200, payload
+
+    status, _, payload = running.post_json("/api/corrections", {
+        "session": SESSION, "generation": 1, "filings": [
+            {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 9}]})
+
+    assert status == 200, payload
+    assert payload["failed"] == []
+    assert filed_categories(corpus, "scan-a") == ["shoes"]
+
+
+def test_a_filing_after_a_reload_still_replaces_the_sitting_before_it(running, corpus):
+    """The regression the generation could introduce, pinned: a reload must still file.
+
+    The counter restarting at 1 is why sessions were compared at all, and the
+    generation has to carry that: the new page's first filing beats the old page's
+    ninth because the load is later, not because the number is bigger.
+    """
+    running.post_json("/api/corrections", {"session": SESSION, "generation": 1, "filings": [
+        {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 9}]})
+
+    status, _, payload = running.post_json("/api/corrections", {
+        "session": "page-after-reload", "generation": 2, "filings": [
+            {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
+
+    assert status == 200, payload
+    assert filed_categories(corpus, "scan-a") == ["hat"]
+
+
+def test_a_filing_left_out_of_the_file_is_named_so_the_page_can_take_it_back(running, corpus):
+    """A write the order refused is reported, because the page is still showing it.
+
+    Within one load this is the person's own older verdict and the page has moved
+    past it already. Across two loads it is another page's verdict that won, and
+    this page is displaying one that never reached disk — so the server names what
+    it left out either way and lets the page decide whether it still matters.
+    """
+    running.post_json("/api/corrections", {"session": "page-after-reload", "generation": 2, "filings": [
+        {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 1}]})
+
+    status, _, payload = running.post_json("/api/corrections", {
+        "session": SESSION, "generation": 1, "filings": [
+            {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 9},
+            {"item_id": "scan-a-p000-i001", "category": "top", "revision": 1},
+        ]})
+
+    assert status == 200, payload
+    assert payload["failed"] == []
+    assert payload["superseded"] == ["scan-a-p000-i000"]
+    assert sorted(filed_categories(corpus, "scan-a")) == ["shoes", "top"]
+
+
+def test_a_withdrawal_the_order_refused_is_named_too(running, corpus):
+    """Undo takes the same route, so a refused one has to come back the same way."""
+    running.post_json("/api/corrections", {"session": "page-after-reload", "generation": 2, "filings": [
+        {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 1}]})
+
+    status, _, payload = running.post_json("/api/corrections", {
+        "session": SESSION, "generation": 1, "filings": [
+            {"item_id": "scan-a-p000-i000", "unfile": True, "revision": 9}]})
+
+    assert status == 200, payload
+    assert payload["superseded"] == ["scan-a-p000-i000"]
+    assert filed_categories(corpus, "scan-a") == ["shoes"]
+
+
+def test_a_batch_that_lands_whole_names_nothing_superseded(running, corpus):
+    """The ordinary answer keeps its shape: nothing left out, nothing to take back."""
+    status, _, payload = running.post_json("/api/corrections", {
+        "session": SESSION, "generation": 1, "filings": [
+            {"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]})
+
+    assert status == 200, payload
+    assert payload["superseded"] == []
+
+
+def test_the_corpus_hands_each_page_load_a_rising_generation(running):
+    """Two loads, two generations, and the later one is higher — that is the whole order."""
+    first = running.get_json("/api/corpus")["generation"]
+    second = running.get_json("/api/corpus")["generation"]
+
+    assert isinstance(first, int)
+    assert second > first
+
+
+def test_a_generation_outlives_a_restart_so_a_page_older_than_it_cannot_win(corpus, server_factory):
+    """A counter starting at 1 again would hand an old page's beacon the higher number.
+
+    The page can outlive the process — the server is restarted at this desk between
+    sittings — so the generation is seeded from the clock rather than from zero, and
+    a fresh process issues numbers above every one it issued before.
+    """
+    before = server_factory(corpus).get_json("/api/corpus")["generation"]
+
+    after = server_factory(corpus).get_json("/api/corpus")["generation"]
+
+    assert after > before
+
+
+def test_a_page_s_own_generation_is_what_it_files_with(running, corpus):
+    """The number the corpus handed out is the number that orders that page's writes."""
+    generation = running.get_json("/api/corpus")["generation"]
+
+    status, _, payload = running.post_json("/api/corrections", {
+        "session": SESSION, "generation": generation, "filings": [
+            {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 1}]})
+
+    assert status == 200, payload
+    assert filed_categories(corpus, "scan-a") == ["shoes"]
+
+
+@pytest.mark.parametrize("payload, reason", [
+    ({"session": SESSION, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
+     "a session with no generation cannot be ordered against another load"),
+    ({"generation": 1, "filings": [{"item_id": "scan-a-p000-i000", "category": "hat"}]},
+     "a generation with no session is half a stamp"),
+    ({"session": SESSION, "generation": "1",
+      "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
+     "a generation is a number, not a string"),
+    ({"session": SESSION, "generation": True,
+      "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
+     "`true` is an int to Python and is not a generation"),
+    ({"session": SESSION, "generation": -1,
+      "filings": [{"item_id": "scan-a-p000-i000", "category": "hat", "revision": 1}]},
+     "a negative generation orders nothing"),
+])
+def test_a_half_given_generation_refuses_the_whole_batch(running, corpus, payload, reason):
+    """Same rule as the revision: a stamp is claimed properly or not claimed at all."""
+    status, headers, body = running.post_json("/api/corrections", payload)
+
+    assert status == 400, reason
+    assert "error" in body
+    assert not corpus.corrections_file("scan-a").exists()
+
+
+def test_one_stem_from_two_source_folders_is_refused_before_anything_binds(corpus, correct):
+    """Two books of one name would file their labels into one corrections file.
+
+    The correction key is the source PDF's stem plus geometry, so items from two
+    different books share a key whenever their cutouts landed in the same place on
+    the page — and two scans of one physical page do exactly that. Refused where
+    the corpus is read, which is before the wall can take a single keystroke.
+    """
+    corpus.add("scan-a-p000-i002", stem="scan-a", source_folder="Knight", bbox=(900, 900, 120, 120))
+
+    with pytest.raises(correct.CorpusError) as caught:
+        correct.load_corpus(corpus.sidecars)
+
+    assert "scan-a" in str(caught.value)
+    assert "Fantasy" in str(caught.value) and "Knight" in str(caught.value)

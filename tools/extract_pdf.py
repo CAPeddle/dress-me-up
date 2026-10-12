@@ -22,6 +22,7 @@ from dressup_pipeline.extract import (
     ManifestCoverageError,
     extract_pdf,
 )
+from dressup_pipeline.corrections import pdf_stem, stem_collision
 from dressup_pipeline.triage import Manifest, manifest_path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -45,6 +46,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    # Two books of one name would mint one set of item ids, and `_clear_previous`
+    # sweeps by that same `<stem>-p` prefix — so the second extraction would carry
+    # off the first book's cutouts on its way in.
+    collision = stem_collision(args.pdfs)
+    if collision is not None:
+        first, second = collision
+        parser.error(
+            f"{first} and {second} are one book to this pipeline: both are "
+            f"{pdf_stem(first.name)!r}, so their items would share ids and sweep each "
+            "other's cutouts; rename one of them"
+        )
+
     total = 0
     for pdf in args.pdfs:
         if not pdf.is_file():
@@ -55,6 +68,17 @@ def main(argv: list[str] | None = None) -> int:
             if not path.is_file():
                 parser.error(f"{pdf.name}: no triage manifest at {path}; run tools/triage_pages.py first")
             manifest = Manifest.read(path)
+            # Found by stem, so another book of the same name is exactly what this
+            # lookup hands back — and following it would cut this book with that
+            # one's rotations and its verdicts on which pages hold items. Triage
+            # refuses the collision; this is the same refusal on the way out, so
+            # the book it turned away cannot be extracted anyway.
+            if (manifest.pdf, manifest.source_folder) != (pdf.name, pdf.parent.name):
+                parser.error(
+                    f"{path} describes {manifest.source_folder}/{manifest.pdf}, not "
+                    f"{pdf.parent.name}/{pdf.name}: this is another book's triage; "
+                    "rename one of them and triage this one"
+                )
         try:
             sidecars = extract_pdf(
                 pdf, args.out / pdf.stem, dpi=args.dpi, min_area_frac=args.min_area_frac, manifest=manifest

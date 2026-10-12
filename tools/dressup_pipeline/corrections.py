@@ -237,6 +237,33 @@ def pdf_stem(source_pdf: Path | str) -> str:
     return name[:-4] if name.lower().endswith(".pdf") else name
 
 
+def stem_collision(pdf_paths: Iterable[Path]) -> tuple[Path, Path] | None:
+    """The first two of `pdf_paths` that would be one book to this pipeline.
+
+    The stem is the only name the pipeline has for a book: the triage manifest is
+    `<stem>.json`, every item id begins `<stem>-p`, and labels land in
+    `<stem>.corrections.json`. So two PDFs sharing a stem share all three, and the
+    second book quietly takes the first one's place — its manifest overwritten, its
+    cutouts swept by the extractor's own `<stem>-p` prefix, and its labels merged
+    into one corrections file where two scans of one physical page have
+    byte-identical geometry and therefore one key.
+
+    Two books of one name is not a careless name: scanners name files by timestamp,
+    so it takes nothing more than two books scanned in the same second. Returned
+    rather than raised, so each caller can refuse in its own voice.
+
+    One path given twice is not a collision. Re-running a stage over a book is the
+    ordinary way to pick up an override, and a repeated argument is that, spelled
+    redundantly.
+    """
+    seen: dict[str, Path] = {}
+    for path in pdf_paths:
+        first = seen.setdefault(pdf_stem(path.name), path)
+        if first != path:
+            return first, path
+    return None
+
+
 def corrections_path(corrections_dir: Path, stem: str) -> Path:
     """Where one PDF's corrections live. `stem` is a stem, never a filename.
 

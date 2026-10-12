@@ -14,6 +14,7 @@ version).
 from __future__ import annotations
 
 import re
+import time
 
 import pytest
 
@@ -580,4 +581,33 @@ def test_every_write_carries_the_page_s_session_and_a_rising_revision(
     assert len(sessions) == 1 and all(sessions), sessions
     revisions = [payload["filings"][0].get("revision") for payload in posted]
     assert revisions[1] > revisions[0], revisions
+    assert filed_categories(corpus, "scan-a") == ["shoes"]
+
+
+def test_a_filing_another_page_load_has_bettered_comes_back_to_the_wall(page, wall, corpus):
+    """The other half of ordering page loads: the losing page must not keep the verdict.
+
+    The server leaves the older load's filing out of the file, which is right — but
+    the item has already left that page's wall, so without being told, the page
+    would sit there showing a verdict no file holds, and the person would believe
+    a label was saved that never was.
+
+    The later load here is stood in for by a write carrying a generation above the
+    one this page was handed, which is exactly what the next page load would send.
+    """
+    open_wall(page, wall.url)
+    later = int(time.time() * 1000) + 10_000_000
+    status_code, _, body = wall.post_json("/api/corrections", {
+        "session": "the-next-page-load", "generation": later, "filings": [
+            {"item_id": "scan-a-p000-i000", "category": "shoes", "revision": 1}]})
+    assert status_code == 200, body
+
+    file_as(page, ["scan-a-p000-i000"], "dress")
+
+    message = page.locator("[data-wall-region='message']")
+    message.wait_for()
+    assert message.get_attribute("data-wall-failed") == "write"
+    assert "another page load" in message.inner_text()
+    # Back on the wall, and the file still holds the verdict that did land.
+    assert tile(page, "scan-a-p000-i000").count() == 1
     assert filed_categories(corpus, "scan-a") == ["shoes"]

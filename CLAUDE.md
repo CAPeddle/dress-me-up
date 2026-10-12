@@ -124,6 +124,15 @@ exception. The five fields alone are not unique — two scans of one physical pa
 share byte-identical boxes — which is why the stem is part of the key. A
 correction whose geometry matches nothing is kept and reported, never dropped.
 
+**The stem is therefore a book's only name, and two books cannot share one.** The
+triage manifest, every item id, and the corrections file are all `<stem>`-keyed, so
+a second PDF of the same name would overwrite the first's manifest, sweep its
+cutouts, and merge its labels. Timestamp filenames make that a matter of two books
+scanned in one second, not of carelessness, so it is refused loudly at each point
+it could arrive: `stem_collision` for the PDFs of one run (triage and extract),
+the recorded `source_folder` for a book triaged in an earlier run, and
+`load_corpus` for a corpus that already holds the collision.
+
 **Page dimensions live in the sidecar, not on the CLI.** `shape_of()` classifies
 from geometry relative to the page, and passing those dimensions separately made
 it possible to classify against the wrong page size and silently mis-slot every

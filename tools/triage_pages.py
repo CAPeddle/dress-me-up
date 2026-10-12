@@ -21,9 +21,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from dressup_pipeline.corrections import pdf_stem, stem_collision
 from dressup_pipeline.pagetype import PAGE_TYPES
 from dressup_pipeline.triage import (
     TRIAGE_DPI,
+    Manifest,
     OverrideError,
     contact_sheet,
     load_overrides,
@@ -50,6 +52,33 @@ def main(argv: list[str] | None = None) -> int:
     for pdf in args.pdfs:
         if not pdf.is_file():
             parser.error(f"no such PDF: {pdf}")
+
+    # Both collisions are the same one: a stem is the only name a book has here,
+    # so a second book answering to it overwrites the first's manifest and, later,
+    # merges its labels into the first's corrections file. Refused before any page
+    # is rendered, because the first book's triage is the thing being protected.
+    collision = stem_collision(args.pdfs)
+    if collision is not None:
+        first, second = collision
+        parser.error(
+            f"{first} and {second} are one book to this pipeline: both are "
+            f"{pdf_stem(first.name)!r}, so they would share one manifest, one set of "
+            "item ids, and one corrections file; rename one of them"
+        )
+    for pdf in args.pdfs:
+        existing = manifest_path(args.out, pdf)
+        if not existing.is_file():
+            continue
+        try:
+            triaged = Manifest.read(existing)
+        except (ValueError, KeyError, TypeError) as exc:
+            parser.error(f"{existing}: this manifest cannot be read ({exc}); delete it and re-run")
+        if (triaged.pdf, triaged.source_folder) != (pdf.name, pdf.parent.name):
+            parser.error(
+                f"{existing} already describes {triaged.source_folder}/{triaged.pdf}, "
+                f"not {pdf.parent.name}/{pdf.name}: two books of one name cannot both be "
+                "triaged here; rename one of them"
+            )
 
     args.out.mkdir(parents=True, exist_ok=True)
     for pdf in args.pdfs:

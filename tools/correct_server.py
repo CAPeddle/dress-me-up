@@ -37,10 +37,12 @@ import posixpath
 import socket
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -151,13 +153,32 @@ def load_corpus(sidecars_dir: Path) -> dict[str, CorpusItem]:
     A repeated item id is refused rather than resolved, because the id is what the
     client names an item by — two items answering to one id would serve one of
     them and file the verdict against whichever won.
+
+    One stem from two source folders is refused for the same reason, a step
+    further down: a correction is keyed by stem plus geometry, so two books of one
+    name file into one corrections file, and two scans of one physical page have
+    byte-identical geometry and therefore one key. The labels would merge, one
+    verdict silently standing for an item in the other book. The pipeline refuses
+    this collision at triage and at extraction; this is the refusal for a corpus
+    that already holds one, and it lands before the wall can take a keystroke.
     """
     items: dict[str, CorpusItem] = {}
+    folders: dict[str, tuple[str, Path]] = {}
     for path, sidecar in iter_sidecars(sidecars_dir):
         if sidecar.item_id in items:
             raise CorpusError(
                 f"{sidecar.item_id} is described by two sidecars: "
                 f"{items[sidecar.item_id].sidecar_path.name} and {path.name}"
+            )
+        stem = pdf_stem(sidecar.source_pdf)
+        first = folders.setdefault(stem, (sidecar.source_folder, path))
+        if first[0] != sidecar.source_folder:
+            raise CorpusError(
+                f"{stem!r} names two books: {first[0]}/{sidecar.source_pdf} "
+                f"({first[1].name}) and {sidecar.source_folder}/{sidecar.source_pdf} "
+                f"({path.name}). Their labels would share one corrections file, so one "
+                "book's verdict could stand for the other's item; rename one of the PDFs "
+                "and re-extract it."
             )
         items[sidecar.item_id] = CorpusItem(
             sidecar=sidecar, sidecar_path=path, image_path=path.parent / sidecar.image
@@ -293,13 +314,23 @@ def _suggestion_order(item: CorpusItem) -> tuple[str, str]:
 
 
 def corpus_manifest(
-    items: dict[str, CorpusItem], corrections_dir: Path, edge: int = THUMB_EDGE
+    items: dict[str, CorpusItem],
+    corrections_dir: Path,
+    edge: int = THUMB_EDGE,
+    generation: int = 0,
 ) -> dict:
     """The whole corpus in one response, plus what has already been filed.
 
     Compact on purpose (KTD8): the client renders a window of this list, so the
     list itself carries geometry and URLs and no image data. Corrections are read
     fresh on every call, so reloading the wall mid-sitting shows the work done.
+
+    `generation` is this page load's place in the order of page loads, and the one
+    thing in here the page sends back: it stamps every write the page makes, so a
+    load that has gone away cannot overwrite the one that replaced it. A caller
+    that passes none is asking for the corpus and not for a page — the default
+    sorts below every issued generation, so a write carrying it loses to every
+    real page, which is the safe direction for a number nobody handed out.
     """
     filed: dict[CorrectionKey, Correction] = {}
     for stem in sorted({item.stem for item in items.values()}):
@@ -339,6 +370,7 @@ def corpus_manifest(
     return {
         "categories": list(CATEGORIES),
         "rejections": list(REJECTION_KINDS),
+        "generation": generation,
         "count": len(records),
         "items": records,
     }
@@ -346,12 +378,67 @@ def corpus_manifest(
 
 # ---------------------------------------------------------------- the one write
 
+class Stamp(NamedTuple):
+    """What a page claims about when one of its writes was made.
+
+    `generation` is the server's, handed out with the corpus, one per page load and
+    rising. `revision` is the page's own count of verdicts for that item, which
+    restarts at 1 on every load. `session` names the page and orders nothing — it
+    is kept because a log or a test reads better for it, and because a client that
+    sends one has said which load it is, which is what makes the generation
+    comparable at all.
+    """
+
+    generation: int
+    session: str
+    revision: int
+
+    @property
+    def order(self) -> tuple[int, int]:
+        """What two writes for one item are actually compared by.
+
+        The generation first, so a later page load always wins over an earlier one;
+        the revision within it, so one page's own writes keep their order. The
+        session is deliberately absent: it was the thing being compared before, and
+        comparing it is what let a page that had gone away overwrite its successor.
+        """
+        return self.generation, self.revision
+
+
+class GenerationCounter:
+    """The rising number the corpus hands each page load, so loads can be ordered.
+
+    Seeded from the wall-clock in milliseconds rather than from zero, because a
+    page can outlive the process: the server is stopped and started again at this
+    desk between sittings, and a counter beginning at 1 again would hand an old
+    page's delayed beacon a *higher* number than the fresh page holds — the very
+    overwrite the generation exists to prevent. Milliseconds because they are
+    small enough to survive a JSON round trip through JavaScript intact, where
+    nanoseconds would not.
+
+    This trusts the clock not to jump backwards by more than a sitting, which is
+    the same thing every file timestamp on this disk already trusts. `max` with the
+    last issued number keeps the sequence strictly rising even if it does, so two
+    page loads can never share a generation.
+    """
+
+    def __init__(self) -> None:
+        self._last = 0
+        self._lock = threading.Lock()
+
+    def next(self) -> int:
+        with self._lock:
+            self._last = max(self._last + 1, int(time.time() * 1000))
+            return self._last
+
+
 class FilingOrder:
-    """The `(session, revision)` last written for each correction identity.
+    """The stamp last written for each correction identity.
 
     Transport only, and in memory only: the file on disk keeps the shape three
-    other tools read (R7), and a restart forgets all of this because the race it
-    settles cannot outlive the page that caused it.
+    other tools read (R7). A restart forgets the stamps but not the ordering — the
+    generation is seeded from the clock, so numbers issued after a restart still
+    sort above every one issued before it.
 
     That race is the wall's one write that does not queue. `pagehide` sends its
     batch by beacon, with no promise to wait on and so no place behind the chain
@@ -361,19 +448,25 @@ class FilingOrder:
     last-wins, so without this the person's last action is kept or lost depending
     on which request the server happened to handle second.
 
-    Compared only within one session, because the client's counter restarts at 1
-    on every page load: a global comparison would read every filing after a reload
-    as older than the sitting before it and drop the lot. The numbers also skip —
-    a verdict replaced before its batch went out, and a revert of a refused one,
-    both take a revision nothing sends — so this compares them and never counts
-    them.
+    Two page loads are ordered by the generation and one page's own writes by the
+    revision, which is what makes the beacon safe across a reload: the counter
+    restarting at 1 no longer reads as "older", because the load it restarted in is
+    newer. The numbers skip — a verdict replaced before its batch went out, and a
+    revert of a refused one, both take a revision nothing sends — so this compares
+    them and never counts them.
+
+    What it orders is page loads, not keystrokes. Two pages open at once are
+    ordered by which loaded first, so a filing made in the older tab loses to one
+    already written from the newer, even though the person made it later. That
+    filing is named in the answer rather than dropped in silence, so the older tab
+    puts the item back on its wall instead of showing a verdict no file holds.
     """
 
     def __init__(self) -> None:
-        self._applied: dict[CorrectionKey, tuple[str, int]] = {}
+        self._applied: dict[CorrectionKey, Stamp] = {}
 
-    def allows(self, key: CorrectionKey, stamp: tuple[str, int] | None) -> bool:
-        """Whether this write is still the newest one this session has for `key`.
+    def allows(self, key: CorrectionKey, stamp: Stamp | None) -> bool:
+        """Whether this write is newer than the last one that landed for `key`.
 
         An unstamped write is always allowed: a client that names no session is not
         in this race at all — `curl` at this desk, or any other tool — and holding
@@ -381,11 +474,10 @@ class FilingOrder:
         """
         if stamp is None:
             return True
-        session, revision = stamp
         last = self._applied.get(key)
-        return last is None or last[0] != session or revision > last[1]
+        return last is None or stamp.order > last.order
 
-    def record(self, key: CorrectionKey, stamp: tuple[str, int] | None) -> None:
+    def record(self, key: CorrectionKey, stamp: Stamp | None) -> None:
         """Remember a write that reached disk.
 
         Only what landed, never what was merely accepted: a refused write is
@@ -399,7 +491,12 @@ class FilingOrder:
 
 def parse_filings(
     payload: object, items: dict[str, CorpusItem]
-) -> tuple[list[Correction], list[CorrectionKey], dict[CorrectionKey, tuple[str, int]]]:
+) -> tuple[
+    list[Correction],
+    list[CorrectionKey],
+    dict[CorrectionKey, Stamp],
+    dict[CorrectionKey, list[str]],
+]:
     """Turn a posted batch into corrections to file, identities to unfile, and their order.
 
     Every record is built with `Correction.for_sidecar` off the sidecar the server
@@ -411,12 +508,22 @@ def parse_filings(
     flushes on a short interval, so one mis-keyed run is on disk before anybody
     reaches for undo, and without this the only way back is editing the file.
 
-    A batch may name the page it came from in `session`, and then every record in
-    it carries a `revision`: together they are the stamp `FilingOrder` orders two
-    writes for one item by. Both are optional and refused only half-given, because
-    a client that claims no session is not in that race — but a revision with no
-    session is a stamp that cannot be compared to anything, which is a client bug
-    rather than a write to accept and silently order by arrival.
+    A batch may name the page it came from with a `session` and the `generation`
+    that page was handed with the corpus, and then every record in it carries a
+    `revision`: together they are the stamp `FilingOrder` orders two writes for one
+    item by. The three are optional as a set and refused half-given, because a
+    client that claims no session is not in that race — but half a stamp cannot be
+    compared to anything, which is a client bug rather than a write to accept and
+    silently order by arrival.
+
+    The generation is not checked against the ones actually issued. It is the
+    page's own claim about which load it is, exactly as the revision is its claim
+    about which verdict, and both come from the one page this server serves to the
+    one person at this desk.
+
+    The returned item ids are per correction identity because that is what the
+    order is keyed by, and a list because two items of identical geometry are one
+    record in the file: a stamp refused for that identity is news for both of them.
     """
     if not isinstance(payload, dict):
         raise BadRequest("expected an object with a 'filings' list")
@@ -428,13 +535,25 @@ def parse_filings(
     session = payload.get("session")
     if session is not None and (not isinstance(session, str) or not session):
         raise BadRequest(f"session {session!r} is not a name for the page that wrote")
+    generation = payload.get("generation")
+    if session is None:
+        if generation is not None:
+            raise BadRequest(f"generation {generation!r} names no session to order it in")
+    # `bool` is an `int` to Python, and the corpus never handed out `true`.
+    elif not isinstance(generation, int) or isinstance(generation, bool) or generation < 0:
+        raise BadRequest(
+            f"generation {generation!r} is not the number this page was handed with the corpus"
+        )
 
     filings: list[Correction] = []
     unfilings: list[CorrectionKey] = []
     # Keyed by correction identity rather than by item id, because that is what
     # the merge on disk is keyed by: two items of identical geometry are one
     # record in the file, so they are one thing to order as well.
-    stamps: dict[CorrectionKey, tuple[str, int]] = {}
+    stamps: dict[CorrectionKey, Stamp] = {}
+    # One correction identity can be reached by two item ids, so the page is told
+    # about a refused stamp by every id it sent for that identity.
+    ids: dict[CorrectionKey, list[str]] = {}
     # One entry per item. Withdrawals are applied before filings and filings
     # merge last-wins, so a batch naming one item twice would resolve itself
     # silently — keeping the filing over its undo, or one category over another
@@ -459,7 +578,7 @@ def parse_filings(
         # `bool` is an `int` to Python and `true` is not a revision anybody meant.
         elif not isinstance(revision, int) or isinstance(revision, bool) or revision < 0:
             raise BadRequest(f"{item_id}: revision {revision!r} is not a count of this page's verdicts")
-        stamp = None if session is None else (session, revision)
+        stamp = None if session is None else Stamp(generation, session, revision)
         if entry.get("unfile"):
             # Refused rather than resolved: filing and withdrawing one item in the
             # same breath is a client bug, and picking a winner would hide it.
@@ -470,6 +589,7 @@ def parse_filings(
             # overtaken by the filing it withdraws would re-file the item.
             if stamp is not None:
                 stamps[key] = stamp
+            ids.setdefault(key, []).append(item_id)
             unfilings.append(key)
             continue
         if category is not None and not isinstance(category, str):
@@ -484,8 +604,9 @@ def parse_filings(
             raise BadRequest(str(exc)) from exc
         if stamp is not None:
             stamps[correction.key] = stamp
+        ids.setdefault(correction.key, []).append(item_id)
         filings.append(correction)
-    return filings, unfilings, stamps
+    return filings, unfilings, stamps, ids
 
 
 def apply_filings(
@@ -594,7 +715,11 @@ class CorrectHandler(BaseHTTPRequestHandler):
             # reload that reads one mid-rewrite would see an empty file and report
             # it as a corpus nobody has labelled.
             with self.server.write_lock:
-                manifest = corpus_manifest(self.server.items, self.server.corrections_dir)
+                manifest = corpus_manifest(
+                    self.server.items,
+                    self.server.corrections_dir,
+                    generation=self.server.generations.next(),
+                )
         except CorrectionError as exc:
             self._refuse_json(HTTPStatus.INTERNAL_SERVER_ERROR, str(exc))
             return
@@ -739,7 +864,7 @@ class CorrectHandler(BaseHTTPRequestHandler):
             self._refuse_json(HTTPStatus.BAD_REQUEST, f"invalid JSON: {exc}")
             return
         try:
-            filings, unfilings, stamps = parse_filings(payload, self.server.items)
+            filings, unfilings, stamps, ids = parse_filings(payload, self.server.items)
         except BadRequest as exc:
             # Whole-batch: a selection filed by one keystroke is one judgement, and
             # landing half of it would leave the person guessing which half.
@@ -757,6 +882,14 @@ class CorrectHandler(BaseHTTPRequestHandler):
             order = self.server.order
             fresh = [c for c in filings if order.allows(c.key, stamps.get(c.key))]
             fresh_unfilings = [k for k in unfilings if order.allows(k, stamps.get(k))]
+            # Read before anything is recorded, so this is what the order refused
+            # on the way in rather than what it would refuse on the way out.
+            superseded = sorted(
+                item_id
+                for key in {c.key for c in filings} | set(unfilings)
+                if not order.allows(key, stamps.get(key))
+                for item_id in ids.get(key, ())
+            )
             written, failed = apply_filings(
                 self.server.corrections_dir, fresh, fresh_unfilings
             )
@@ -772,12 +905,17 @@ class CorrectHandler(BaseHTTPRequestHandler):
             for key in fresh_unfilings:
                 if key[0] in landed:
                     order.record(key, stamps.get(key))
-        # A filing left out for being older than what this session already wrote is
-        # not a failure: the verdict the person last chose is the one on disk, which
-        # is what they asked for. The batch answers as it always did, so the client's
-        # per-book revert keeps reading the same shape.
+        # A filing left out is not a failure — nothing went wrong and the verdict on
+        # disk is a real one — but it is not success for the page that sent it
+        # either, so it is named rather than passed over in silence. Within one load
+        # it is that page's own older verdict and the wall has moved past it already;
+        # across two loads it is the other page's verdict that stands, and this page
+        # is showing one that never reached disk. The page can tell the two apart
+        # from the revision it still holds for the item, so the server does not try.
         status = HTTPStatus.INTERNAL_SERVER_ERROR if failed else HTTPStatus.OK
-        data = (json.dumps({"written": written, "failed": failed}) + "\n").encode("utf-8")
+        data = (
+            json.dumps({"written": written, "failed": failed, "superseded": superseded}) + "\n"
+        ).encode("utf-8")
         self._send(status, "application/json; charset=utf-8", data)
 
     def do_POST(self):
@@ -862,6 +1000,9 @@ class CorrectServer(ThreadingHTTPServer):
         self.write_lock = threading.Lock()
         # Read and written only under `write_lock`, beside the merge it decides.
         self.order = FilingOrder()
+        # Its own lock, not `write_lock`: a page asking for the corpus is not a
+        # write and has no business waiting behind one.
+        self.generations = GenerationCounter()
         super().__init__((host, port), CorrectHandler)
 
     def handle_error(self, request, client_address):

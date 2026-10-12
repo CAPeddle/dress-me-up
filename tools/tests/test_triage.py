@@ -324,3 +324,66 @@ def test_cli_keeps_the_old_sheets_when_an_override_fails(tmp_path, capsys):
     # overrides file must not cost the sheets the last good run left behind.
     assert stale.read_bytes() == b"last run's sheet"
     assert "page 9" in capsys.readouterr().err
+
+
+# -- one name, two books ----------------------------------------------------
+# The stem is the pipeline's whole name for a book: this manifest, the item ids
+# the extractor mints, and the corrections file a person's labels land in. Two
+# PDFs carrying one stem therefore share all three, and the second one silently
+# takes the first one's place. The scanner names files by timestamp, so the
+# collision is a matter of two books scanned on one day, not of a careless name.
+
+
+def test_two_pdfs_of_one_name_in_one_run_are_refused(tmp_path, capsys):
+    fantasy = tmp_path / "Fantasy"
+    knight = tmp_path / "Knight"
+    fantasy.mkdir()
+    knight.mkdir()
+    for folder in (fantasy, knight):
+        make_border_doll_page().save(folder / "scan.pdf")
+
+    with pytest.raises(SystemExit):
+        _run_cli([str(fantasy / "scan.pdf"), str(knight / "scan.pdf"), "--out", str(tmp_path / "triage")])
+
+    error = capsys.readouterr().err
+    assert "scan" in error
+    assert str(fantasy / "scan.pdf") in error and str(knight / "scan.pdf") in error
+
+
+def test_a_book_of_the_same_name_from_another_folder_is_refused_on_a_later_run(tmp_path, capsys):
+    """The collision across runs, which is how it would really happen.
+
+    One book is triaged today and the next one tomorrow, so nothing compares the
+    two PDFs — only the manifest the first run left behind, which records the
+    folder it came from.
+    """
+    fantasy = tmp_path / "Fantasy"
+    knight = tmp_path / "Knight"
+    fantasy.mkdir()
+    knight.mkdir()
+    for folder in (fantasy, knight):
+        make_border_doll_page().save(folder / "scan.pdf")
+    out = tmp_path / "triage"
+
+    assert _run_cli([str(fantasy / "scan.pdf"), "--out", str(out)]) == 0
+
+    with pytest.raises(SystemExit):
+        _run_cli([str(knight / "scan.pdf"), "--out", str(out)])
+
+    error = capsys.readouterr().err
+    assert "Fantasy" in error and "Knight" in error
+    # The first book's triage is untouched: it is the one that was there first.
+    assert Manifest.read(manifest_path(out, fantasy / "scan.pdf")).source_folder == "Fantasy"
+
+
+def test_triaging_the_same_book_again_is_not_a_collision(tmp_path):
+    """A re-run is the ordinary way to pick up a new override, and must still work."""
+    fantasy = tmp_path / "Fantasy"
+    fantasy.mkdir()
+    make_border_doll_page().save(fantasy / "scan.pdf")
+    out = tmp_path / "triage"
+
+    assert _run_cli([str(fantasy / "scan.pdf"), "--out", str(out)]) == 0
+    assert _run_cli([str(fantasy / "scan.pdf"), "--out", str(out)]) == 0
+
+    assert Manifest.read(manifest_path(out, fantasy / "scan.pdf")).source_folder == "Fantasy"

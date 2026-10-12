@@ -42,6 +42,14 @@ function newSessionId() {
 // so the scope costs nothing the mechanism needs.
 const SESSION = newSessionId();
 
+// The server's own number for this page load, taken from the corpus and sent back
+// with every write. It is what orders this load against the one before it: the
+// session above only says *which* load, and the revisions below restart at 1 with
+// each one, so neither can tell the server that a beacon still arriving from a
+// page the person has already reloaded past is the older write. Zero until the
+// corpus answers, which is before the wall can be filed from.
+let generation = 0;
+
 // Tile geometry, owned here and handed to the stylesheet, because the window
 // arithmetic needs the same numbers the layout uses and two copies would drift.
 const TILE_W = 152;
@@ -128,16 +136,22 @@ async function loadCorpus() {
   if (!Array.isArray(manifest.categories) || !Array.isArray(manifest.rejections)) {
     throw new WallError("the corpus names no categories to file into");
   }
+  // Refused here rather than left to the first write, which the server would
+  // answer with a 400 the person would read as a failed filing — and every
+  // keystroke after it the same way.
+  if (!Number.isInteger(manifest.generation)) {
+    throw new WallError("the corpus names no generation, so this page's writes could not be ordered");
+  }
   return manifest;
 }
 
 // ---------------------------------------------------------------- the one write
 
 // The bytes both write paths send. Written once rather than per path because the
-// session is what lets the server order them against each other: a path that
-// forgot it would be the one whose writes land by arrival.
+// stamp is what lets the server order them against each other: a path that forgot
+// it would be the one whose writes land by arrival.
 function writeBody(payload) {
-  return JSON.stringify({ session: SESSION, ...payload });
+  return JSON.stringify({ session: SESSION, generation, ...payload });
 }
 
 async function postFilings(payload) {
@@ -682,6 +696,7 @@ async function boot() {
   let manifest;
   try {
     manifest = await loadCorpus();
+    generation = manifest.generation;
     state.keys = buildKeyMap(manifest.categories, manifest.rejections);
   } catch (error) {
     if (!(error instanceof WallError)) throw error;

@@ -92,14 +92,16 @@ def _one_page_pdf(tmp_path, name="one-page.pdf", size=(400, 600)):
     return pdf
 
 
-def _manifest(*verdicts):
+def _manifest(*verdicts, pdf="x.pdf", source_folder="t"):
+    """A manifest for `pdf`. The CLI checks the manifest it found names this book,
+    so a test that goes through the CLI has to say which one it describes."""
     from dressup_pipeline.triage import Manifest, PageVerdict, TRIAGE_DPI
 
     pages = [
         PageVerdict(page=i, rotation=rot, verdict=verdict, confidence=0.8, reason="test", confirmed=confirmed)
         for i, (verdict, rot, confirmed) in enumerate(verdicts)
     ]
-    return Manifest(pdf="x.pdf", source_folder="t", triage_dpi=TRIAGE_DPI, pages=pages)
+    return Manifest(pdf=pdf, source_folder=source_folder, triage_dpi=TRIAGE_DPI, pages=pages)
 
 
 def test_sidecar_records_the_dpi_it_was_extracted_at(tmp_path):
@@ -233,7 +235,9 @@ def test_cli_triage_flag_drives_extraction_from_the_manifest(tmp_path):
     page.save(pdf, save_all=True, append_images=[page])
     triage = tmp_path / "triage"
     triage.mkdir()
-    _manifest(("illustration", 0, None), ("item_sheet", 90, None)).write(triage / "two.json")
+    _manifest(
+        ("illustration", 0, None), ("item_sheet", 90, None), pdf="two.pdf", source_folder=tmp_path.name
+    ).write(triage / "two.json")
 
     assert cli.main([str(pdf), "--out", str(tmp_path / "out"), "--dpi", "72", "--triage", str(triage)]) == 0
 
@@ -399,10 +403,59 @@ def test_cli_reports_a_stale_manifest_as_a_message_not_a_traceback(tmp_path, cap
     pdf = _multi_page_pdf(tmp_path, "two.pdf")
     triage = tmp_path / "triage"
     triage.mkdir()
-    _manifest(("item_sheet", 0, None)).write(triage / "two.json")
+    _manifest(("item_sheet", 0, None), pdf="two.pdf", source_folder=tmp_path.name).write(triage / "two.json")
 
     with pytest.raises(SystemExit):
         cli.main([str(pdf), "--out", str(tmp_path / "out"), "--dpi", "72", "--triage", str(triage)])
 
     err = capsys.readouterr().err
     assert "two.pdf" in err and "triage_pages.py" in err
+
+
+# -- one name, two books ----------------------------------------------------
+
+
+def test_cli_refuses_two_pdfs_of_one_name_in_one_run(tmp_path, capsys):
+    """Their item ids would collide, and the first book's cutouts would be swept."""
+    import extract_pdf as cli
+
+    fantasy = tmp_path / "Fantasy"
+    knight = tmp_path / "Knight"
+    fantasy.mkdir()
+    knight.mkdir()
+    for folder in (fantasy, knight):
+        _one_page_pdf(folder, name="scan.pdf")
+
+    with pytest.raises(SystemExit):
+        cli.main([str(fantasy / "scan.pdf"), str(knight / "scan.pdf"), "--out", str(tmp_path / "out")])
+
+    error = capsys.readouterr().err
+    assert str(fantasy / "scan.pdf") in error and str(knight / "scan.pdf") in error
+
+
+def test_cli_refuses_a_triage_manifest_that_belongs_to_another_book(tmp_path, capsys):
+    """The manifest is found by stem, so another book's is what a collision hands it.
+
+    Without this, the book triage refused is the book extract cuts anyway — with
+    the first book's rotations and its verdicts on which pages hold items.
+    """
+    import extract_pdf as cli
+    from dressup_pipeline.triage import Manifest, PageVerdict, TRIAGE_DPI, manifest_path
+
+    knight = tmp_path / "Knight"
+    knight.mkdir()
+    pdf = _one_page_pdf(knight, name="scan.pdf")
+    triage = tmp_path / "triage"
+    triage.mkdir()
+    Manifest(
+        pdf="scan.pdf",
+        source_folder="Fantasy",
+        triage_dpi=TRIAGE_DPI,
+        pages=[PageVerdict(page=0, rotation=0, verdict="item_sheet", confidence=0.8, reason="test")],
+    ).write(manifest_path(triage, pdf))
+
+    with pytest.raises(SystemExit):
+        cli.main([str(pdf), "--out", str(tmp_path / "out"), "--triage", str(triage)])
+
+    error = capsys.readouterr().err
+    assert "Fantasy" in error and "Knight" in error
