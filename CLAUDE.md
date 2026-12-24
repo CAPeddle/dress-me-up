@@ -131,7 +131,12 @@ cutouts, and merge its labels. Timestamp filenames make that a matter of two boo
 scanned in one second, not of carelessness, so it is refused loudly at each point
 it could arrive: `stem_collision` for the PDFs of one run (triage and extract),
 the recorded `source_folder` for a book triaged in an earlier run, and
-`load_corpus` for a corpus that already holds the collision.
+`load_corpus` for a corpus that already holds the collision. The body build
+checks that recorded name too, because it is the one stage that reads a PDF on
+every catalogue build: a book moved or renamed since triage still answers to the
+manifest found by its stem, and following it would turn and crop a Base Body by
+another scan's verdict. That compares the two names triage recorded, so a scan
+swapped for another at the same path is still taken at its word.
 
 That name must also survive being a **URL path segment**, because it is one twice
 over: the wall fetches `/thumb/<item_id>` and the catalogue names

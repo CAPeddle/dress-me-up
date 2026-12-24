@@ -271,7 +271,24 @@ def build_bodies(
                     f"body {entry.id!r}: no triage manifest for {pdf.name} at {path}; "
                     f"run tools/triage_pages.py {pdf} --out {triage_dir} first"
                 )
-            manifests[pdf] = Manifest.read(path)
+            manifest = Manifest.read(path)
+            # Found by stem, so a book that was triaged under another folder
+            # hands back that book's triage — and its rotations would turn and
+            # crop this page by a verdict passed on another scan, quietly. The
+            # extractor refuses this on the way out; bodies are cut live on every
+            # catalogue build, long after that extraction, so the refusal has to
+            # stand here too. This compares the two names triage recorded, so it
+            # catches a book that moved or was renamed; a scan swapped for
+            # another at the same path still answers to its manifest, and only a
+            # recorded content hash would catch that.
+            if (manifest.pdf, manifest.source_folder) != (pdf.name, pdf.parent.name):
+                raise BodyError(
+                    f"body {entry.id!r}: {path} describes "
+                    f"{manifest.source_folder}/{manifest.pdf}, not {pdf.parent.name}/{pdf.name}: "
+                    "this is another book's triage, and its rotations do not belong to this "
+                    f"scan; run tools/triage_pages.py {pdf} --out {triage_dir} for this book"
+                )
+            manifests[pdf] = manifest
         try:
             rotation = manifests[pdf].rotation(entry.page)
             page = render_page(pdf, entry.page, dpi=dpi)

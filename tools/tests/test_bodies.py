@@ -471,3 +471,34 @@ def test_resolve_pdf_treats_the_basename_literally_not_as_a_glob(tmp_path):
         resolve_pdf(entry(pdf="*.pdf"), source)
 
     assert "not found" in str(excinfo.value)
+
+
+def test_build_bodies_refuses_a_manifest_that_describes_another_book(tmp_path):
+    """A book that moved between folders keeps its basename, so its old triage is found.
+
+    The manifest is looked up by stem, exactly as the extractor looks it up, so a
+    book that was triaged in one folder and now sits in another hands back the
+    other book's triage — and following it would rotate and crop this page by a
+    verdict passed on a different scan. The extractor refuses that; so does this,
+    because the body list is cut live on every catalogue build, long after the
+    extraction that stale manifest belongs to.
+    """
+    triaged_in = tmp_path / "source" / "Fantasy"
+    triaged_in.mkdir(parents=True)
+    pdf = save_pdf(triaged_in / "book.pdf", make_doll_page(dolls=(ONE_DOLL,)))
+    write_manifest(tmp_path / "triage", pdf, [90])
+
+    moved_to = tmp_path / "source" / "Knight"
+    moved_to.mkdir()
+    pdf.rename(moved_to / "book.pdf")
+    write_sidecar(tmp_path / "sidecars", "item", 72)
+    listing = write_list(tmp_path / "list.json", [
+        {"id": "knight-book-p00", "pdf": "book.pdf", "page": 0, "group": "knight", "region": None},
+    ])
+
+    with pytest.raises(BodyError) as excinfo:
+        build_bodies(load_body_list(listing), tmp_path / "source", tmp_path / "sidecars", tmp_path / "triage")
+
+    message = str(excinfo.value)
+    assert "Fantasy" in message and "Knight" in message
+    assert "triage_pages.py" in message
