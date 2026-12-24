@@ -87,8 +87,9 @@ def main(argv: list[str] | None = None) -> int:
             if not manifest.describes(pdf):
                 parser.error(
                     f"{path} describes {manifest.source_folder}/{manifest.pdf}, not "
-                    f"{pdf.parent.name}/{pdf.name}: this is another book's triage; "
-                    "rename one of them and triage this one"
+                    f"{pdf.absolute().parent.name}/{pdf.name}: this is another book's "
+                    f"triage. If that is this book before it moved, delete {path} and "
+                    "re-triage it; if they are two books of one name, rename one of them"
                 )
         try:
             sidecars = extract_pdf(

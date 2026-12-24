@@ -287,7 +287,8 @@ def build_bodies(
                     f"body {entry.id!r}: {path} describes "
                     f"{manifest.source_folder}/{manifest.pdf}, not {pdf.parent.name}/{pdf.name}: "
                     "this is another book's triage, and its rotations do not belong to this "
-                    f"scan; run tools/triage_pages.py {pdf} --out {triage_dir} for this book"
+                    f"scan; delete {path} and run tools/triage_pages.py {pdf} --out "
+                    f"{triage_dir} for this book"
                 )
             manifests[pdf] = manifest
         try:

@@ -429,3 +429,58 @@ def test_a_manifest_describes_only_the_book_triage_recorded(tmp_path, folder, na
     pdf.parent.mkdir(parents=True)
 
     assert _manifest([_verdict(0)]).describes(pdf) is describes
+
+
+def test_a_bare_filename_still_records_the_folder_the_book_is_in(tmp_path, monkeypatch):
+    """Triage from inside the set folder, the way a person at a terminal would.
+
+    `source_folder` is the name every later stage compares against, and the body
+    build always resolves its PDF to a folder-qualified path, so a manifest that
+    recorded nothing here would refuse the catalogue build for a book that never
+    moved — and the refusal would name a path reading `/book.pdf`.
+    """
+    fantasy = tmp_path / "Fantasy"
+    fantasy.mkdir()
+    pdf = _smoke_pdf(fantasy, pages=1)
+    monkeypatch.chdir(fantasy)
+
+    manifest = triage_pdf(Path(pdf.name))
+
+    assert manifest.source_folder == "Fantasy"
+
+
+def test_a_manifest_answers_for_its_book_however_the_path_is_spelled(tmp_path, monkeypatch):
+    """The same book, named bare from inside its folder, is still the same book."""
+    fantasy = tmp_path / "Fantasy"
+    fantasy.mkdir()
+    monkeypatch.chdir(fantasy)
+
+    assert _manifest([_verdict(0)]).describes(Path("book.pdf")) is True
+
+
+def test_a_book_that_moved_can_be_re_triaged_the_way_the_refusal_says(tmp_path, capsys):
+    """Follow the printed remedy, not just the refusal.
+
+    A refusal whose only way out fails is barely a refusal: re-triaging alone
+    hits this same check, and the other thing it used to suggest — renaming the
+    PDF — changes the stem every correction for the book is filed under, so it
+    would orphan the labelling instead of repairing the triage.
+    """
+    fantasy, knight = tmp_path / "Fantasy", tmp_path / "Knight"
+    fantasy.mkdir()
+    knight.mkdir()
+    make_border_doll_page().save(fantasy / "scan.pdf")
+    out = tmp_path / "triage"
+    assert _run_cli([str(fantasy / "scan.pdf"), "--out", str(out)]) == 0
+    (fantasy / "scan.pdf").rename(knight / "scan.pdf")
+
+    with pytest.raises(SystemExit):
+        _run_cli([str(knight / "scan.pdf"), "--out", str(out)])
+    stale = manifest_path(out, knight / "scan.pdf")
+    refusal = capsys.readouterr().err
+    assert str(stale) in refusal and "delete" in refusal
+
+    stale.unlink()
+
+    assert _run_cli([str(knight / "scan.pdf"), "--out", str(out)]) == 0
+    assert Manifest.read(stale).source_folder == "Knight"

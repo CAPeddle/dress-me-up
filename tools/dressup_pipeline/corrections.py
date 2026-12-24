@@ -250,19 +250,29 @@ URL_HOSTILE = frozenset("#?%/\\")
 
 
 def stem_breaks_urls(pdf_path: Path | str) -> str | None:
-    """The characters in this book's stem that no URL path segment can carry.
+    """What in this book's stem no URL path segment can carry.
 
-    Sorted and deduplicated, so a caller can name them back to the person; `None`
-    when the name is fine. Returned rather than raised for the same reason
-    `stem_collision` is: each stage refuses in its own voice, naming the file it
-    was handed and what that stage would have done with it.
+    The characters sorted and deduplicated, then `..` if the stem holds it, so a
+    caller can name them back to the person; `None` when the name is fine.
+    Returned rather than raised for the same reason `stem_collision` is: each
+    stage refuses in its own voice, naming the file it was handed and what that
+    stage would have done with it.
 
-    A name is not careless for containing one of these. A scanner names a file
+    `..` is here because the web board refuses it itself: `resolveContentPath`
+    throws on any path holding it, and it throws inside the map over every item,
+    so one such book does not cost one sticker — it costs the whole board, and
+    the child gets "Content needs rebuilding" instead of a game. A single dot is
+    fine and must stay fine: the scanner writes `2026-09-28 14.08.32.pdf`.
+
+    A name is not careless for containing any of this. A scanner names a file
     whatever the phone's share sheet gave it, and `#` in particular is ordinary in
     a book title.
     """
-    hostile = URL_HOSTILE & set(pdf_stem(pdf_path))
-    return "".join(sorted(hostile)) if hostile else None
+    stem = pdf_stem(pdf_path)
+    found = sorted(URL_HOSTILE & set(stem))
+    if ".." in stem:
+        found.append("..")
+    return "".join(found) if found else None
 
 
 def stem_collision(pdf_paths: Iterable[Path]) -> tuple[Path, Path] | None:

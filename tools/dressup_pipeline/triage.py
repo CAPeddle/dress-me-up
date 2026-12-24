@@ -84,7 +84,14 @@ class Manifest:
         It compares the two names triage wrote down, so a scan swapped for
         another at the same path is still taken at its word; only a recorded
         content hash would catch that.
+
+        Both sides are made absolute first, because the path a stage was handed
+        is not a fact about the book: `triage_pages.py book.pdf`, run from inside
+        the set folder, would otherwise record no folder at all, and the body
+        build — which always resolves its PDF under the source root — would then
+        refuse a book that never moved, naming a path reading `/book.pdf`.
         """
+        pdf_path = pdf_path.absolute()
         return (self.pdf, self.source_folder) == (pdf_path.name, pdf_path.parent.name)
 
     def rotation(self, page_no: int) -> int:
@@ -204,7 +211,7 @@ def triage_pdf(
 
     return Manifest(
         pdf=pdf_path.name,
-        source_folder=pdf_path.parent.name,
+        source_folder=pdf_path.absolute().parent.name,
         triage_dpi=dpi,
         pages=pages,
     )

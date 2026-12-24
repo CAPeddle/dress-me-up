@@ -88,8 +88,9 @@ def main(argv: list[str] | None = None) -> int:
         if not triaged.describes(pdf):
             parser.error(
                 f"{existing} already describes {triaged.source_folder}/{triaged.pdf}, "
-                f"not {pdf.parent.name}/{pdf.name}: two books of one name cannot both be "
-                "triaged here; rename one of them"
+                f"not {pdf.absolute().parent.name}/{pdf.name}: if that is this book before "
+                f"it moved, delete {existing} and run this again; if they are two books of "
+                "one name, rename one of them — they cannot both be triaged here"
             )
 
     args.out.mkdir(parents=True, exist_ok=True)

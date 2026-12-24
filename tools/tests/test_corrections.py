@@ -495,6 +495,9 @@ def test_a_filing_on_a_dotted_stem_reads_back(tmp_path):
     ("Fantasy?1", "?"),
     ("Fantasy%41", "%"),
     ("Fantasy#?%", "#%?"),
+    ("Fantasy..1", ".."),        # the board throws on any path holding this
+    ("scan..", ".."),
+    ("Fantasy #..", "#.."),      # characters first, then the sequence
 ])
 def test_a_stem_that_cannot_be_one_url_segment_is_named(stem, broken):
     assert stem_breaks_urls(Path(f"{stem}.pdf")) == broken

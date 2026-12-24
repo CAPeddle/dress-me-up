@@ -501,4 +501,7 @@ def test_build_bodies_refuses_a_manifest_that_describes_another_book(tmp_path):
 
     message = str(excinfo.value)
     assert "Fantasy" in message and "Knight" in message
-    assert "triage_pages.py" in message
+    # The way out has to be one that works: re-triaging alone hits triage's own
+    # refusal of the same stale manifest, and renaming the PDF changes the stem
+    # every correction for this book is filed under.
+    assert "triage_pages.py" in message and "delete" in message
