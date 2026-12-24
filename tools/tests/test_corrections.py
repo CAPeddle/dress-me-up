@@ -487,7 +487,9 @@ def test_a_filing_on_a_dotted_stem_reads_back(tmp_path):
 # The stem travels in a URL path segment twice over: the wall asks for
 # `/thumb/<item_id>`, and the catalogue names `items/<item_id>.png`. Five
 # characters break that segment, and a scanner is free to put any of them in a
-# filename; the cases below cover the three a share sheet actually produces.
+# filename; the cases below cover the three a share sheet actually produces. `..`
+# is refused with them, not for the segment's sake but because the web board
+# throws on any path holding it — and throws for the whole board, not one item.
 
 
 @pytest.mark.parametrize("stem, broken", [

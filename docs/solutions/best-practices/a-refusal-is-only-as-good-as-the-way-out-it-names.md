@@ -143,8 +143,8 @@ $ rm triage/book.json && triage_pages.py source/Knight/book.pdf --out triage
 The fix changed only the messages in `dressup_pipeline/bodies.py`,
 `triage_pages.py` and `extract_pdf.py` — each now names deleting the stale
 manifest, and distinguishes one book that moved from two books of one name,
-which the old wording asserted without knowing. Opened on PR #2, unmerged as of
-this writing.
+which the old wording asserted without knowing. On branch
+`feat/playable-web-version`, not yet pushed to PR #2 as of this writing.
 
 ## Related
 
