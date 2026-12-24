@@ -277,11 +277,12 @@ def build_bodies(
             # crop this page by a verdict passed on another scan, quietly. The
             # extractor refuses this on the way out; bodies are cut live on every
             # catalogue build, long after that extraction, so the refusal has to
-            # stand here too. This compares the two names triage recorded, so it
-            # catches a book that moved or was renamed; a scan swapped for
-            # another at the same path still answers to its manifest, and only a
-            # recorded content hash would catch that.
-            if (manifest.pdf, manifest.source_folder) != (pdf.name, pdf.parent.name):
+            # stand here too. A renamed PDF has a new stem and so finds no
+            # manifest at all; what reaches this comparison is a book that moved
+            # to another folder, or whose folder was renamed. A scan swapped for
+            # another at the same path still answers to its own manifest, and
+            # only a recorded content hash would catch that.
+            if not manifest.describes(pdf):
                 raise BodyError(
                     f"body {entry.id!r}: {path} describes "
                     f"{manifest.source_folder}/{manifest.pdf}, not {pdf.parent.name}/{pdf.name}: "

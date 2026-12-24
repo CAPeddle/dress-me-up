@@ -46,9 +46,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    # Two books of one name would mint one set of item ids, and `_clear_previous`
-    # sweeps by that same `<stem>-p` prefix — so the second extraction would carry
-    # off the first book's cutouts on its way in.
     # Every cutout this writes is named `<stem>-p000-i000.png`, and that name is
     # what the wall and the catalogue put in a URL.
     for pdf in args.pdfs:
@@ -60,6 +57,9 @@ def main(argv: list[str] | None = None) -> int:
                 "fetch this book's items; rename the PDF"
             )
 
+    # Two books of one name would mint one set of item ids, and `_clear_previous`
+    # sweeps by that same `<stem>-p` prefix — so the second extraction would carry
+    # off the first book's cutouts on its way in.
     collision = stem_collision(args.pdfs)
     if collision is not None:
         first, second = collision
@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
             # one's rotations and its verdicts on which pages hold items. Triage
             # refuses the collision; this is the same refusal on the way out, so
             # the book it turned away cannot be extracted anyway.
-            if (manifest.pdf, manifest.source_folder) != (pdf.name, pdf.parent.name):
+            if not manifest.describes(pdf):
                 parser.error(
                     f"{path} describes {manifest.source_folder}/{manifest.pdf}, not "
                     f"{pdf.parent.name}/{pdf.name}: this is another book's triage; "

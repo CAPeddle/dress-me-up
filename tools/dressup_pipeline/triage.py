@@ -71,6 +71,22 @@ class Manifest:
                 return page
         raise KeyError(f"{self.pdf}: no page {page_no} in manifest")
 
+    def describes(self, pdf_path: Path) -> bool:
+        """Is this the book triage wrote this manifest for?
+
+        Every stage finds a manifest by stem, so any of them can be handed
+        another book's triage: one book moved to a second folder, or a folder
+        renamed, answers to the same filename. This is the inverse of what
+        `triage_pdf` records, kept here so the stages that ask cannot drift
+        apart on what the question means — the body build was added later and
+        did not ask at all, which cut a Base Body by another scan's rotation.
+
+        It compares the two names triage wrote down, so a scan swapped for
+        another at the same path is still taken at its word; only a recorded
+        content hash would catch that.
+        """
+        return (self.pdf, self.source_folder) == (pdf_path.name, pdf_path.parent.name)
+
     def rotation(self, page_no: int) -> int:
         return self._page(page_no).rotation
 

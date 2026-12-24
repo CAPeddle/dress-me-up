@@ -179,7 +179,7 @@ def load_corpus(sidecars_dir: Path) -> dict[str, CorpusItem]:
                 f"{items[sidecar.item_id].sidecar_path.name} and {path.name}"
             )
         stem = pdf_stem(sidecar.source_pdf)
-        hostile = stem_breaks_urls(Path(sidecar.source_pdf))
+        hostile = stem_breaks_urls(sidecar.source_pdf)
         if hostile is not None:
             raise CorpusError(
                 f"{stem!r} carries {hostile!r}, which no URL path segment can hold, so "
@@ -438,7 +438,8 @@ class GenerationCounter:
 
     `started` is the seed itself, which no page is ever handed: every generation
     this counter issues is strictly above it, and every generation the *last* run
-    issued is below it. That is what makes it usable as `FilingOrder`'s floor.
+    issued is below it so long as the clock did not step back across the restart.
+    That is what makes it usable as `FilingOrder`'s floor.
     """
 
     def __init__(self) -> None:

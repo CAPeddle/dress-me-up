@@ -349,7 +349,7 @@ def _gather(
         # route left by which such a name still reaches here. Refused rather than
         # skipped: a book silently missing from the catalogue is the failure this
         # pipeline exists to avoid.
-        hostile = stem_breaks_urls(Path(sidecar.source_pdf))
+        hostile = stem_breaks_urls(sidecar.source_pdf)
         if hostile is not None:
             raise CorrectionError(
                 f"{pdf_stem(sidecar.source_pdf)!r} carries {hostile!r}, which no URL path "

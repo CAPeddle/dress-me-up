@@ -242,14 +242,14 @@ def pdf_stem(source_pdf: Path | str) -> str:
 # `/thumb/<item_id>`, and the catalogue names `items/<item_id>.png` for the web
 # board to fetch. `#` opens a fragment and `?` a query, so a browser sends only
 # what precedes either; `%` opens an escape, and both readers unquote what they
-# receive, so a literal one arrives as some other character; `/` and `\\` would
+# receive, so a literal one arrives as some other character; `/` and `\` would
 # split the segment outright. A space and a dot are deliberately absent: the
 # scanner writes `2026-09-28 14.08.32.pdf`, a browser encodes the space, and
 # unquoting puts it back.
 URL_HOSTILE = frozenset("#?%/\\")
 
 
-def stem_breaks_urls(pdf_path: Path) -> str | None:
+def stem_breaks_urls(pdf_path: Path | str) -> str | None:
     """The characters in this book's stem that no URL path segment can carry.
 
     Sorted and deduplicated, so a caller can name them back to the person; `None`
@@ -261,7 +261,7 @@ def stem_breaks_urls(pdf_path: Path) -> str | None:
     whatever the phone's share sheet gave it, and `#` in particular is ordinary in
     a book title.
     """
-    hostile = URL_HOSTILE & set(pdf_stem(pdf_path.name))
+    hostile = URL_HOSTILE & set(pdf_stem(pdf_path))
     return "".join(sorted(hostile)) if hostile else None
 
 

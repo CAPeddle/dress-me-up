@@ -410,3 +410,22 @@ def test_a_pdf_whose_stem_breaks_a_url_is_refused(tmp_path, capsys):
 
     error = capsys.readouterr().err
     assert "scan #1.pdf" in error and "#" in error
+
+
+@pytest.mark.parametrize("folder, name, describes", [
+    ("Fantasy", "book.pdf", True),
+    ("Knight", "book.pdf", False),      # the same book, moved to another shelf
+    ("Fantasy", "book.PDF", False),     # one stem, two filenames
+])
+def test_a_manifest_describes_only_the_book_triage_recorded(tmp_path, folder, name, describes):
+    """The one place the stages agree on what "this manifest is this book's" means.
+
+    Every stage that reads a manifest finds it by stem, so each of them can be
+    handed another book's triage; they ask this. It is the inverse of what
+    `triage_pdf` records, which is why it belongs on the manifest rather than
+    being spelled out again in each stage.
+    """
+    pdf = tmp_path / folder / name
+    pdf.parent.mkdir(parents=True)
+
+    assert _manifest([_verdict(0)]).describes(pdf) is describes

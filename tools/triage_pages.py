@@ -53,10 +53,6 @@ def main(argv: list[str] | None = None) -> int:
         if not pdf.is_file():
             parser.error(f"no such PDF: {pdf}")
 
-    # Both collisions are the same one: a stem is the only name a book has here,
-    # so a second book answering to it overwrites the first's manifest and, later,
-    # merges its labels into the first's corrections file. Refused before any page
-    # is rendered, because the first book's triage is the thing being protected.
     # The stem is also a URL path segment downstream, in both tools that serve
     # these items. Refused here, where the book enters, rather than at the far end
     # where the only symptom is a thumbnail that never loads.
@@ -69,6 +65,10 @@ def main(argv: list[str] | None = None) -> int:
                 "it too; rename the PDF"
             )
 
+    # Both collisions are the same one: a stem is the only name a book has here,
+    # so a second book answering to it overwrites the first's manifest and, later,
+    # merges its labels into the first's corrections file. Refused before any page
+    # is rendered, because the first book's triage is the thing being protected.
     collision = stem_collision(args.pdfs)
     if collision is not None:
         first, second = collision
@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
             triaged = Manifest.read(existing)
         except (ValueError, KeyError, TypeError) as exc:
             parser.error(f"{existing}: this manifest cannot be read ({exc}); delete it and re-run")
-        if (triaged.pdf, triaged.source_folder) != (pdf.name, pdf.parent.name):
+        if not triaged.describes(pdf):
             parser.error(
                 f"{existing} already describes {triaged.source_folder}/{triaged.pdf}, "
                 f"not {pdf.parent.name}/{pdf.name}: two books of one name cannot both be "
