@@ -192,6 +192,17 @@ class RunningServer:
         assert status == 200, body
         return json.loads(body)
 
+    def generation(self) -> int:
+        """One page load's generation, taken the way a page takes it.
+
+        Fetching the corpus is what issues a generation, so a test that wants two
+        page loads asks twice. Tests read it from here rather than writing a
+        literal, because a literal is a number the server never handed out: since
+        the order has a floor at startup, only an issued generation is one a page
+        could really be carrying.
+        """
+        return self.get_json("/api/corpus")["generation"]
+
     def post_json(self, path: str, payload):
         raw = json.dumps(payload).encode("utf-8")
         status, headers, body = self.request(

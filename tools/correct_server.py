@@ -420,10 +420,15 @@ class GenerationCounter:
     the same thing every file timestamp on this disk already trusts. `max` with the
     last issued number keeps the sequence strictly rising even if it does, so two
     page loads can never share a generation.
+
+    `started` is the seed itself, which no page is ever handed: every generation
+    this counter issues is strictly above it, and every generation the *last* run
+    issued is below it. That is what makes it usable as `FilingOrder`'s floor.
     """
 
     def __init__(self) -> None:
-        self._last = 0
+        self.started = int(time.time() * 1000)
+        self._last = self.started
         self._lock = threading.Lock()
 
     def next(self) -> int:
@@ -436,9 +441,13 @@ class FilingOrder:
     """The stamp last written for each correction identity.
 
     Transport only, and in memory only: the file on disk keeps the shape three
-    other tools read (R7). A restart forgets the stamps but not the ordering — the
-    generation is seeded from the clock, so numbers issued after a restart still
-    sort above every one issued before it.
+    other tools read (R7). Clock-seeding the generation makes the numbers issued
+    after a restart sort above every one issued before it, but numbers alone do
+    not survive the restart: the stamps do not, so a fresh process holds none and
+    the first write for an item would be allowed whatever it carried, overwriting
+    a verdict the last run put on disk. The floor closes that. It is the seed the
+    counter started from, so a filing stamped before this process began is refused
+    without needing a stamp to compare it against.
 
     That race is the wall's one write that does not queue. `pagehide` sends its
     batch by beacon, with no promise to wait on and so no place behind the chain
@@ -462,8 +471,9 @@ class FilingOrder:
     puts the item back on its wall instead of showing a verdict no file holds.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, floor: int = 0) -> None:
         self._applied: dict[CorrectionKey, Stamp] = {}
+        self._floor = floor
 
     def allows(self, key: CorrectionKey, stamp: Stamp | None) -> bool:
         """Whether this write is newer than the last one that landed for `key`.
@@ -471,9 +481,16 @@ class FilingOrder:
         An unstamped write is always allowed: a client that names no session is not
         in this race at all — `curl` at this desk, or any other tool — and holding
         it to an order it never claimed would silently drop its filings.
+
+        A generation at or below the floor was issued before this process started,
+        so the page carrying it cannot have seen what is on disk now. `<=` rather
+        than `<` because a restart inside one millisecond would otherwise let the
+        old run's last generation through.
         """
         if stamp is None:
             return True
+        if stamp.generation <= self._floor:
+            return False
         last = self._applied.get(key)
         return last is None or stamp.order > last.order
 
@@ -998,11 +1015,12 @@ class CorrectServer(ThreadingHTTPServer):
         self.thumbs_dir = Path(thumbs_dir)
         self.items = load_corpus(self.sidecars_dir)
         self.write_lock = threading.Lock()
-        # Read and written only under `write_lock`, beside the merge it decides.
-        self.order = FilingOrder()
         # Its own lock, not `write_lock`: a page asking for the corpus is not a
-        # write and has no business waiting behind one.
+        # write and has no business waiting behind one. Built before the order,
+        # which starts at the floor this seeded itself with.
         self.generations = GenerationCounter()
+        # Read and written only under `write_lock`, beside the merge it decides.
+        self.order = FilingOrder(floor=self.generations.started)
         super().__init__((host, port), CorrectHandler)
 
     def handle_error(self, request, client_address):
