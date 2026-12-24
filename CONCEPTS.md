@@ -84,6 +84,16 @@ Correction names its Item by the same geometry a re-extraction uses to recognise
 not by the Item's positional id, so re-cutting a page cannot silently reattach a
 label to the wrong cut-out.
 
+### Stem
+A book's only name: the source PDF's filename with its `.pdf` suffix removed, and
+nothing else removed — these names are scanner timestamps, so they hold dots the
+suffix rule must leave alone. The Page Triage manifest, every Item id, and the
+Corrections file are all keyed by it, so two books answering to one Stem are one
+book to this pipeline, and each stage that could admit the second refuses it. The
+Stem also travels inside two URL path segments, the wall's thumbnails and the
+Catalog's image paths, and nothing encodes it on the way, so a name no segment can
+carry is refused where the book enters rather than where the picture fails to load.
+
 ### Snap Point
 A position on a Base Body where an Item of a stated Category belongs, expressed
 relative to the image rather than in pixels so it holds at any display size. A Snap
