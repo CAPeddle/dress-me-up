@@ -1407,6 +1407,22 @@ def test_one_stem_from_two_source_folders_is_refused_before_anything_binds(corpu
     assert "Fantasy" in str(caught.value) and "Knight" in str(caught.value)
 
 
+def test_a_stem_that_breaks_a_url_is_refused_before_anything_binds(corpus, correct):
+    """The backstop for a corpus extracted before the pipeline refused such a name.
+
+    Every item of that book is unreachable: the wall asks for `/thumb/<item_id>`,
+    and a `#` in the stem means the browser sends only what precedes it. Refusing
+    the corpus is louder than serving a wall whose tiles will not load, and the
+    person can rename the PDF and re-extract.
+    """
+    corpus.add("Fantasy #1-p000-i000", stem="Fantasy #1", bbox=(900, 900, 120, 120))
+
+    with pytest.raises(correct.CorpusError) as caught:
+        correct.load_corpus(corpus.sidecars)
+
+    assert "Fantasy #1" in str(caught.value) and "#" in str(caught.value)
+
+
 # ------------------------------------------------ ordering across a restart
 # The generation orders page loads within one run of the server. It cannot, on its
 # own, order them across a restart: the stamps live in memory, so a fresh process

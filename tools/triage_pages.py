@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dressup_pipeline.corrections import pdf_stem, stem_collision
+from dressup_pipeline.corrections import pdf_stem, stem_breaks_urls, stem_collision
 from dressup_pipeline.pagetype import PAGE_TYPES
 from dressup_pipeline.triage import (
     TRIAGE_DPI,
@@ -57,6 +57,18 @@ def main(argv: list[str] | None = None) -> int:
     # so a second book answering to it overwrites the first's manifest and, later,
     # merges its labels into the first's corrections file. Refused before any page
     # is rendered, because the first book's triage is the thing being protected.
+    # The stem is also a URL path segment downstream, in both tools that serve
+    # these items. Refused here, where the book enters, rather than at the far end
+    # where the only symptom is a thumbnail that never loads.
+    for pdf in args.pdfs:
+        hostile = stem_breaks_urls(pdf)
+        if hostile is not None:
+            parser.error(
+                f"{pdf} cannot be triaged: its name carries {hostile!r}, which no URL "
+                "path segment can hold, and every item id this book mints would carry "
+                "it too; rename the PDF"
+            )
+
     collision = stem_collision(args.pdfs)
     if collision is not None:
         first, second = collision

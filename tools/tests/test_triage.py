@@ -387,3 +387,26 @@ def test_triaging_the_same_book_again_is_not_a_collision(tmp_path):
     assert _run_cli([str(fantasy / "scan.pdf"), "--out", str(out)]) == 0
 
     assert Manifest.read(manifest_path(out, fantasy / "scan.pdf")).source_folder == "Fantasy"
+
+
+# -- a name no URL can carry -------------------------------------------------
+
+
+def test_a_pdf_whose_stem_breaks_a_url_is_refused(tmp_path, capsys):
+    """The stem becomes a URL path segment downstream, in two different tools.
+
+    `#` starts a fragment and `?` a query, so the browser sends only what precedes
+    one and those items cannot be labelled at all; `%` begins an escape, and the
+    server unquotes what it receives, so a literal one arrives as something else.
+    Refused here, where the book enters the pipeline, rather than at the far end
+    where the only symptom is a thumbnail that will not load.
+    """
+    fantasy = tmp_path / "Fantasy"
+    fantasy.mkdir()
+    make_border_doll_page().save(fantasy / "scan #1.pdf")
+
+    with pytest.raises(SystemExit):
+        _run_cli([str(fantasy / "scan #1.pdf"), "--out", str(tmp_path / "triage")])
+
+    error = capsys.readouterr().err
+    assert "scan #1.pdf" in error and "#" in error

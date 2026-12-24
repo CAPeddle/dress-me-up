@@ -237,6 +237,34 @@ def pdf_stem(source_pdf: Path | str) -> str:
     return name[:-4] if name.lower().endswith(".pdf") else name
 
 
+# What a stem cannot contain, because it has to survive being one URL path
+# segment. It travels as one twice: the wall asks the correction server for
+# `/thumb/<item_id>`, and the catalogue names `items/<item_id>.png` for the web
+# board to fetch. `#` opens a fragment and `?` a query, so a browser sends only
+# what precedes either; `%` opens an escape, and both readers unquote what they
+# receive, so a literal one arrives as some other character; `/` and `\\` would
+# split the segment outright. A space and a dot are deliberately absent: the
+# scanner writes `2026-09-28 14.08.32.pdf`, a browser encodes the space, and
+# unquoting puts it back.
+URL_HOSTILE = frozenset("#?%/\\")
+
+
+def stem_breaks_urls(pdf_path: Path) -> str | None:
+    """The characters in this book's stem that no URL path segment can carry.
+
+    Sorted and deduplicated, so a caller can name them back to the person; `None`
+    when the name is fine. Returned rather than raised for the same reason
+    `stem_collision` is: each stage refuses in its own voice, naming the file it
+    was handed and what that stage would have done with it.
+
+    A name is not careless for containing one of these. A scanner names a file
+    whatever the phone's share sheet gave it, and `#` in particular is ordinary in
+    a book title.
+    """
+    hostile = URL_HOSTILE & set(pdf_stem(pdf_path.name))
+    return "".join(sorted(hostile)) if hostile else None
+
+
 def stem_collision(pdf_paths: Iterable[Path]) -> tuple[Path, Path] | None:
     """The first two of `pdf_paths` that would be one book to this pipeline.
 

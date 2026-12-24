@@ -8,6 +8,7 @@ from dressup_pipeline.bodies import BodyError
 from dressup_pipeline.catalog import BodiesSource, build_catalog, new_build_id
 from dressup_pipeline.corrections import (
     Correction,
+    CorrectionError,
     corrections_path,
     pdf_stem,
     read_corrections,
@@ -452,3 +453,18 @@ def test_an_uncorrected_corpus_exits_non_zero_and_says_why(tmp_path, sidecar_cor
     assert code == 1
     assert "no human label" in out
     assert "carries a human label" in err and str(corrections_dir) in err
+
+
+def test_a_stem_that_breaks_a_url_stops_the_build(tmp_path, sidecar_corpus, corrections_dir):
+    """`catalog.json` names `items/<item_id>.png`, which the web board fetches.
+
+    The labels are tracked in git, so a corpus re-extracted elsewhere can be built
+    without the wall ever opening — which is the one route by which such a stem
+    still reaches the catalogue once triage and extract refuse it.
+    """
+    root, _ = sidecar_corpus([{"item_id": "Fantasy #1-p000-i000", "source_pdf": "Fantasy #1.pdf", **LABELLED}])
+
+    with pytest.raises(CorrectionError) as caught:
+        build_catalog(root, tmp_path / "assets", corrections_dir=corrections_dir)
+
+    assert "Fantasy #1" in str(caught.value) and "#" in str(caught.value)

@@ -45,10 +45,13 @@ from .bodies import BodyCut, BodyError, build_bodies, load_body_list, shared_dpi
 from .corrections import (
     DEFAULT_CORRECTIONS_DIR,
     Correction,
+    CorrectionError,
     CorrectionKey,
     load_corrections,
     match,
+    pdf_stem,
     sidecar_key,
+    stem_breaks_urls,
 )
 from .models import CatalogItem, Sidecar, iter_sidecars
 
@@ -339,6 +342,20 @@ def _gather(
 
     for path, sidecar in walked:
         summary.total += 1
+
+        # `catalog.json` names `items/<item_id>.png`, which the web board fetches
+        # as a URL. The labels are tracked in git, so a corpus re-extracted on
+        # another machine can be built without the wall ever opening — the one
+        # route left by which such a name still reaches here. Refused rather than
+        # skipped: a book silently missing from the catalogue is the failure this
+        # pipeline exists to avoid.
+        hostile = stem_breaks_urls(Path(sidecar.source_pdf))
+        if hostile is not None:
+            raise CorrectionError(
+                f"{pdf_stem(sidecar.source_pdf)!r} carries {hostile!r}, which no URL path "
+                f"segment can hold, so the web board could not fetch this book's images "
+                f"({path.name} and the rest); rename the PDF and re-extract it"
+            )
 
         correction = corrections.get(sidecar_key(sidecar))
         reason = _eligible(sidecar, correction, groups)

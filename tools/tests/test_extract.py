@@ -459,3 +459,21 @@ def test_cli_refuses_a_triage_manifest_that_belongs_to_another_book(tmp_path, ca
 
     error = capsys.readouterr().err
     assert "Fantasy" in error and "Knight" in error
+
+
+# -- a name no URL can carry -------------------------------------------------
+
+
+def test_cli_refuses_a_pdf_whose_stem_breaks_a_url(tmp_path, capsys):
+    """Every item id this would mint carries the stem, and so does every URL."""
+    import extract_pdf as cli
+
+    fantasy = tmp_path / "Fantasy"
+    fantasy.mkdir()
+    _one_page_pdf(fantasy, name="scan #1.pdf")
+
+    with pytest.raises(SystemExit):
+        cli.main([str(fantasy / "scan #1.pdf"), "--out", str(tmp_path / "out")])
+
+    error = capsys.readouterr().err
+    assert "scan #1.pdf" in error and "#" in error

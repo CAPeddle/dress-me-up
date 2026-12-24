@@ -133,6 +133,14 @@ it could arrive: `stem_collision` for the PDFs of one run (triage and extract),
 the recorded `source_folder` for a book triaged in an earlier run, and
 `load_corpus` for a corpus that already holds the collision.
 
+That name must also survive being a **URL path segment**, because it is one twice
+over: the wall fetches `/thumb/<item_id>` and the catalogue names
+`items/<item_id>.png`. Nothing encodes it, and encoding it would mean changing
+every reader of `catalog.json`, so `stem_breaks_urls` refuses `#?%/\` instead —
+at triage and extract, with `load_corpus` and the catalogue build as backstops for
+a corpus extracted before the rule. A space and a dot are fine, which matters:
+`2026-09-28 14.08.32.pdf` is what the scanner actually writes.
+
 **Page dimensions live in the sidecar, not on the CLI.** `shape_of()` classifies
 from geometry relative to the page, and passing those dimensions separately made
 it possible to classify against the wrong page size and silently mis-slot every

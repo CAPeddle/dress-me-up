@@ -59,6 +59,7 @@ from dressup_pipeline.corrections import (
     pdf_stem,
     read_corrections,
     sidecar_key,
+    stem_breaks_urls,
     write_corrections,
 )
 from dressup_pipeline.models import CATEGORIES, Sidecar, SidecarError, iter_sidecars
@@ -154,6 +155,13 @@ def load_corpus(sidecars_dir: Path) -> dict[str, CorpusItem]:
     client names an item by — two items answering to one id would serve one of
     them and file the verdict against whichever won.
 
+    A stem no URL can carry is refused here too. Every tile on the wall is a
+    request for `/thumb/<item_id>`, so a `#` or a `?` in the stem means the browser
+    sends only what precedes it and not one item of that book can be labelled.
+    Triage and extraction refuse such a name now; this is the refusal for a corpus
+    extracted before they did, and a wall that will not load is a worse answer than
+    a server that says why.
+
     One stem from two source folders is refused for the same reason, a step
     further down: a correction is keyed by stem plus geometry, so two books of one
     name file into one corrections file, and two scans of one physical page have
@@ -171,6 +179,13 @@ def load_corpus(sidecars_dir: Path) -> dict[str, CorpusItem]:
                 f"{items[sidecar.item_id].sidecar_path.name} and {path.name}"
             )
         stem = pdf_stem(sidecar.source_pdf)
+        hostile = stem_breaks_urls(Path(sidecar.source_pdf))
+        if hostile is not None:
+            raise CorpusError(
+                f"{stem!r} carries {hostile!r}, which no URL path segment can hold, so "
+                f"the wall could not fetch any item of this book ({path.name} and the "
+                "rest); rename the PDF and re-extract it"
+            )
         first = folders.setdefault(stem, (sidecar.source_folder, path))
         if first[0] != sidecar.source_folder:
             raise CorpusError(

@@ -26,6 +26,7 @@ from dressup_pipeline.corrections import (
     match,
     read_corrections,
     sidecar_key,
+    stem_breaks_urls,
     write_corrections,
 )
 from dressup_pipeline.models import CATEGORIES, BBox, Sidecar
@@ -480,3 +481,31 @@ def test_a_filing_on_a_dotted_stem_reads_back(tmp_path):
     write_corrections(path, [correction])
 
     assert read_corrections(path) == {correction.key: correction}
+
+
+# -- a stem that no URL can carry -------------------------------------------
+# The stem travels in a URL path segment twice over: the wall asks for
+# `/thumb/<item_id>`, and the catalogue names `items/<item_id>.png`. Three
+# characters break that segment, and a scanner is free to put any of them in a
+# filename.
+
+
+@pytest.mark.parametrize("stem, broken", [
+    ("Fantasy #1", "#"),
+    ("Fantasy?1", "?"),
+    ("Fantasy%41", "%"),
+    ("Fantasy#?%", "#%?"),
+])
+def test_a_stem_that_cannot_be_one_url_segment_is_named(stem, broken):
+    assert stem_breaks_urls(Path(f"{stem}.pdf")) == broken
+
+
+@pytest.mark.parametrize("stem", [
+    "2026-09-28 14.08.32",   # what the scanner actually writes
+    "fantasy-book-1",
+    "Fantasy (1)",
+    "scan+1",
+])
+def test_an_ordinary_scan_name_is_left_alone(stem):
+    """A space and a dot survive the round trip, so the real corpus is not refused."""
+    assert stem_breaks_urls(Path(f"{stem}.pdf")) is None

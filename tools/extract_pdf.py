@@ -22,7 +22,7 @@ from dressup_pipeline.extract import (
     ManifestCoverageError,
     extract_pdf,
 )
-from dressup_pipeline.corrections import pdf_stem, stem_collision
+from dressup_pipeline.corrections import pdf_stem, stem_breaks_urls, stem_collision
 from dressup_pipeline.triage import Manifest, manifest_path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +49,17 @@ def main(argv: list[str] | None = None) -> int:
     # Two books of one name would mint one set of item ids, and `_clear_previous`
     # sweeps by that same `<stem>-p` prefix — so the second extraction would carry
     # off the first book's cutouts on its way in.
+    # Every cutout this writes is named `<stem>-p000-i000.png`, and that name is
+    # what the wall and the catalogue put in a URL.
+    for pdf in args.pdfs:
+        hostile = stem_breaks_urls(pdf)
+        if hostile is not None:
+            parser.error(
+                f"{pdf} cannot be extracted: its name carries {hostile!r}, which no URL "
+                "path segment can hold, so neither the wall nor the web board could "
+                "fetch this book's items; rename the PDF"
+            )
+
     collision = stem_collision(args.pdfs)
     if collision is not None:
         first, second = collision
